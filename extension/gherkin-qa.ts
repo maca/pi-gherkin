@@ -9,10 +9,12 @@
 // Actual once Expected holds, and abandoning only the current scenario (not
 // the whole run) on a real failure.
 //
-// Progress is harness-authored: a single-line widget ticks as the drive loop
-// advances (human-only, never in LLM context). At the end the agent receives
-// the *actionable* report (failures, bugs, drift — with evidence); the full
-// ledger is persisted as a `qa-run` transcript entry for the human.
+// Progress is harness-authored: a live widget puts the step being driven in
+// the middle of a previous/current/next window (pass green, fail red, current
+// accent — see src/widget.ts), human-only, never in LLM context. At the end the
+// agent receives the *actionable* report (failures, bugs, drift — with
+// evidence); the full ledger is persisted as a `qa-run` transcript entry for the
+// human.
 //
 // Tools: list_steps/validate_steps/qa_run/qa_judge/qa_abort — all five are
 // always registered AND always active. qa_judge/qa_abort no-op cleanly when
@@ -42,11 +44,13 @@ import { Type } from "typebox";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Box, Text } from "@earendil-works/pi-tui";
 
-// Type-only (erased at load — never resolved at runtime).
-import type { Definition } from "../../src/parse.ts";
-import type { Step } from "../../src/expand.ts";
-import type { Runner } from "../../src/executor.ts";
-import type { RunLedger, Verdict } from "../../src/ledger.ts";
+// Type-only (erased at load — never resolved at runtime), relative to this
+// file in the harness checkout (extension/ sits beside src/).
+import type { Definition } from "../src/parse.ts";
+import type { Step } from "../src/expand.ts";
+import type { Runner } from "../src/executor.ts";
+import type { RunLedger, Verdict } from "../src/ledger.ts";
+import type { WidgetState, WidgetStyle } from "../src/widget.ts";
 
 // The harness src/ sits beside this file's checkout (sibling of extension/).
 const SRC = join(dirname(realpathSync(fileURLToPath(import.meta.url))), "..", "src");
@@ -114,31 +118,6 @@ interface Ui {
   setWidget: (id: string, v: unknown) => void;
 }
 
-/** Colored, single-line widget: state (driving/judging) + running verdict tally. */
-function widgetRenderer(pr: PendingRun, extra?: string) {
-  return (_tui: unknown, theme: any) => {
-    const sc = pr.scenarios[pr.scenarioIndex];
-    const state = pr.stop
-      ? `${theme.fg("warning", "judging")} @${pr.cursor + 1}`
-      : `${theme.fg("accent", "driving")} ${pr.cursor + 1}/${sc.steps.length}`;
-    const line =
-      `${theme.fg("accent", "qa-run")} ${pr.scenarioIndex + 1}/${pr.scenarios.length} "${sc.name}" · ${state} · ` +
-      `${theme.fg("dim", `verdicts ${pr.ledger.records.length}`)}` +
-      (extra ? ` · ${theme.fg("dim", extra)}` : "");
-    return { render: () => [line], invalidate: () => {} };
-  };
-}
-
-function paint(pr: PendingRun | null, ui: unknown, extra?: string): void {
-  try {
-    const u = ui as Ui | undefined;
-    if (!u || typeof u.setWidget !== "function") return;
-    u.setWidget(WIDGET_ID, pr ? widgetRenderer(pr, extra) : undefined);
-  } catch {
-    /* ui unavailable (print/json modes) */
-  }
-}
-
 export default async function (pi: ExtensionAPI) {
   // Load the harness engine from beside this file (works under any link).
   const { parseDefinitions } = await import(`${SRC}/parse.ts`);
@@ -149,6 +128,53 @@ export default async function (pi: ExtensionAPI) {
   const { resetCommands } = await import(`${SRC}/reset.ts`);
   const { report, scenarioOutcome } = await import(`${SRC}/ledger.ts`);
   const { renderVocabulary } = await import(`${SRC}/list.ts`);
+  const { widgetLines } = await import(`${SRC}/widget.ts`);
+
+  // ---- live widget (human-facing, TUI-only, never in LLM context) --------
+
+  // The scenario's display steps: the concrete body, then the bug-repro branch
+  // tail — the order stepAt() drives, so the window follows the cursor into
+  // Expected/Actual. Composites are already expanded: these are the steps that
+  // actually run, and that a stop-point's evidence refers to.
+  const displaySteps = (sc: ScenarioPlan): string[] => [
+    ...sc.steps.map((s) => s.text),
+    ...(sc.expected ? [`expected: ${sc.expected.text}`] : []),
+    ...(sc.actual ? [`actual: ${sc.actual.text}`] : []),
+  ];
+
+  const widgetFor = (pr: PendingRun, note?: string) => (_tui: unknown, theme: any) => {
+    const sc = currentScenario(pr);
+    const state: WidgetState = {
+      scenarioName: sc.name,
+      scenarioIndex: pr.scenarioIndex,
+      scenarioCount: pr.scenarios.length,
+      steps: displaySteps(sc),
+      cursor: pr.cursor,
+      records: pr.ledger.records.filter((r) => r.scenario === sc.name),
+      judging: pr.stop !== null,
+      verdicts: pr.ledger.records.length,
+      note,
+    };
+    const style: WidgetStyle = {
+      accent: (t) => theme.fg("accent", t),
+      bold: (t) => theme.bold(t),
+      dim: (t) => theme.fg("dim", t),
+      success: (t) => theme.fg("success", t),
+      error: (t) => theme.fg("error", t),
+      warning: (t) => theme.fg("warning", t),
+    };
+    return { render: (width: number) => widgetLines(state, style, width), invalidate: () => {} };
+  };
+
+  const paint = (pr: PendingRun | null, ui: unknown, note?: string): void => {
+    try {
+      const u = ui as Ui | undefined;
+      if (!u || typeof u.setWidget !== "function") return;
+      u.setWidget(WIDGET_ID, pr ? widgetFor(pr, note) : undefined);
+    } catch {
+      /* ui unavailable (print/json modes) */
+    }
+  };
 
   // ---- state lifecycle ---------------------------------------------------
 

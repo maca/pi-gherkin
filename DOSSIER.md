@@ -140,8 +140,11 @@ The ledger records at per-`Then` granularity always. Two projections:
   bug-repro), with non-trivial records carrying evidence + divergence.
 - **Human** — the full ledger persists as a `qa-run` transcript entry (themed
   renderer: `success`/`fixed` green, `skip`/`not-reproduced` yellow, `fail`/`error`/
-  `reproduced` red; expand for the per-step trace), plus a single-line live
-  widget ticking scenario/step/state/verdicts. Progress is harness-authored —
+  `reproduced` red; expand for the per-step trace), plus a live widget: a
+  scenario/state/verdicts header over a scrolling step window — the running step
+  centred with its neighbours around it, executed steps in their verdict's
+  colour (green pass, red fail, yellow skip), everything ahead dim, and the
+  counts of steps the window is hiding in the header. Progress is harness-authored —
   identical regardless of agent strength — and never enters LLM context.
 
 ## Between scenarios
@@ -199,7 +202,7 @@ these skills point there rather than reproduce it.
    scenario failure.
 7. **Docs are not the truth** — vocabulary is queried via `list_steps`, not
    read from files; unimplemented ideas go in `BACKLOG.md`.
-8. **Progress = single-line widget**, human-only, never in LLM context.
+8. **Progress = a live step window**, human-only, never in LLM context.
 9. **`qa-run` entry = data + themed renderer** — durable, human-facing, never
    in LLM context.
 10. **Extension is self-contained and committed** — `extension/gherkin-qa.ts`
